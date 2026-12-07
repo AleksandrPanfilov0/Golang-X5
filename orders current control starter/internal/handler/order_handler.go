@@ -55,7 +55,7 @@ func (h *Handler) createOrder(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Location", fmt.Sprintf("/api/v1/orders/%d", created.ID))
-	writeJSON(w, http.StatusCreated, created)
+	writeJSON(w, http.StatusCreated, orderWithUTC(created))
 }
 
 // @Summary      Список заказов
@@ -71,11 +71,12 @@ func (h *Handler) listOrders(w http.ResponseWriter, r *http.Request) {
 		h.handleServiceError(w, r, err)
 		return
 	}
-	if orders == nil {
-		orders = make([]order.Order, 0)
+	out := make([]order.Order, len(orders))
+	for i, o := range orders {
+		out[i] = orderWithUTC(o)
 	}
 
-	writeJSON(w, http.StatusOK, orders)
+	writeJSON(w, http.StatusOK, out)
 }
 
 // @Summary      Получить заказ
@@ -100,7 +101,7 @@ func (h *Handler) getOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, found)
+	writeJSON(w, http.StatusOK, orderWithUTC(found))
 }
 
 // @Summary      Сменить статус заказа
@@ -136,7 +137,7 @@ func (h *Handler) updateOrderStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, updated)
+	writeJSON(w, http.StatusOK, orderWithUTC(updated))
 }
 
 // @Summary      История статусов
@@ -160,11 +161,13 @@ func (h *Handler) getOrderHistory(w http.ResponseWriter, r *http.Request) {
 		h.handleServiceError(w, r, err)
 		return
 	}
-	if history == nil {
-		history = make([]order.StatusChange, 0)
+	out := make([]order.StatusChange, len(history))
+	for i, item := range history {
+		item.ChangedAt = item.ChangedAt.UTC()
+		out[i] = item
 	}
 
-	writeJSON(w, http.StatusOK, history)
+	writeJSON(w, http.StatusOK, out)
 }
 
 // парсим id из url, должен быть больше нуля
@@ -195,6 +198,12 @@ func decodeJSON(r *http.Request, dst any) error {
 	}
 
 	return nil
+}
+
+// задаём utc только при отдаче времени наружу клиенту
+func orderWithUTC(o order.Order) order.Order {
+	o.CreatedAt = o.CreatedAt.UTC()
+	return o
 }
 
 // переводим ошибки сервиса в понятные http-коды

@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -107,6 +108,8 @@ func TestOrderService_Create(t *testing.T) {
 		{name: "отрицательное количество", items: []order.Item{{Name: "Keyboard", Quantity: -2, Price: 1000}}, wantErr: order.ErrInvalidOrder},
 		{name: "нулевая цена", items: []order.Item{{Name: "Keyboard", Quantity: 1, Price: 0}}, wantErr: order.ErrInvalidOrder},
 		{name: "отрицательная цена", items: []order.Item{{Name: "Keyboard", Quantity: 1, Price: -500}}, wantErr: order.ErrInvalidOrder},
+		{name: "переполнение при умножении", items: []order.Item{{Name: "Keyboard", Quantity: 2, Price: math.MaxInt64}}, wantErr: order.ErrInvalidOrder},
+		{name: "переполнение общей суммы", items: []order.Item{{Name: "Keyboard", Quantity: 1, Price: math.MaxInt64}, {Name: "Mouse", Quantity: 1, Price: 1}}, wantErr: order.ErrInvalidOrder},
 		{name: "ошибка репозитория", items: []order.Item{{Name: "Keyboard", Quantity: 1, Price: 1000}}, createErr: repoErr, wantErr: repoErr},
 	}
 
@@ -191,7 +194,7 @@ func TestOrderService_List(t *testing.T) {
 }
 
 func TestOrderService_UpdateStatus(t *testing.T) {
-	now := time.Now().UTC()
+	now := time.Now()
 	updateErr := errors.New("ошибка обновления")
 
 	tests := []struct {

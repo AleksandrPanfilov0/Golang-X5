@@ -1,6 +1,6 @@
 # Текущий контроль № 1: backend-сервис заказов
 
-первый этап проекта по курсу Go, рабочий сервис заказов с хранением данных в памяти
+финальная версия сервиса заказов на go с хранением данных в postgresql, миграциями и graceful shutdown
 
 ## Цель
 
@@ -16,6 +16,9 @@
 - `github.com/google/uuid`: генерация `request_id`
 - `github.com/swaggo/http-swagger` и `swag`: документация swagger
 - `github.com/stretchr/testify`: проверки в тестах
+- `github.com/jackc/pgx/v5`: драйвер postgresql
+- `github.com/pressly/goose/v3`: миграции схемы бд
+- `github.com/joho/godotenv`: загрузка настроек из `.env`
 
 ## Модель данных
 
@@ -131,7 +134,7 @@
 ## Архитектура
 
 ```text
-HTTP request → handler → service → repository → in-memory storage
+HTTP request → handler → service → repository → postgresql
 ```
 
 - `handler` читает HTTP-запрос, валидирует его формат, вызывает сервис и преобразует результат в HTTP-ответ;
@@ -139,7 +142,7 @@ HTTP request → handler → service → repository → in-memory storage
 - `repository` хранит и возвращает данные;
 - зависимости передаются через конструкторы и интерфейсы.
 
-внутри memory-репозитория доступ закрыт через `sync.RWMutex`, при чтении и записи делаем копии заказов и слайсов, чтобы снаружи ничего случайно не сломать.
+в основной конфигурации используется postgresql-репозиторий из `internal/repository/postgres` с транзакциями на создание заказа и смену статуса. in-memory репозиторий в `internal/repository/memory` с `sync.RWMutex` и копированием данных тоже сохранён и работает.
 
 структура проекта:
 
@@ -148,9 +151,26 @@ cmd/api/main.go
 internal/order/
 internal/service/
 internal/repository/memory/
+internal/repository/postgres/
 internal/handler/
+migrations/
 docs/
 ```
+
+## бд, миграции и graceful shutdown
+
+схема базы данных описана в `migrations/00001_init.sql` в формате goose с таблицами `orders`, `order_items` и `order_status_history`, внешними ключами, `CHECK`-ограничениями и индексами.
+
+накатить и откатить миграции можно командами:
+
+```bash
+go run ./cmd/api -migrate=up
+go run ./cmd/api -migrate=down
+```
+
+либо через `make migrate-up` и `make migrate-down`.
+
+при старте сервис проверяет соединение с бд через `Ping`, а при получении сигнала `SIGINT` или `SIGTERM` перестаёт принимать новые запросы, дожидается завершения текущих через `http.Server.Shutdown` с таймаутом и закрывает пул соединений с postgresql.
 
 ## Логирование и middleware
 
@@ -199,12 +219,21 @@ swag init -g cmd/api/main.go -o docs
 
 покрытие пакета `service` получилось 100%.
 
+дополнительно есть два набора тестов:
+
+- api-тесты в `internal/handler/order_handler_test.go`, проверяют все 6 маршрутов, json-ответы, коды ошибок и панику;
+- интеграционные тесты в `internal/repository/postgres/order_repository_test.go`, проверяют миграции, круд, историю, откат транзакции и `ErrOrderNotFound`. для них нужна переменная `TEST_DATABASE_URL`, без неё они пропускаются через `t.Skip`.
+
 ## Запуск
 
-Требования: Go 1.22 или выше и Git.
+Требования: Go 1.22 или выше, PostgreSQL и Git.
+
+перед первым запуском скопируй `.env.example` в `.env`, пропиши там свои строки подключения `DATABASE_URL` и `TEST_DATABASE_URL`, накати миграции и запусти сервер:
 
 ```bash
+cp .env.example .env
 go mod tidy
+go run ./cmd/api -migrate=up
 go run ./cmd/api
 ```
 
@@ -242,6 +271,13 @@ go test -race ./...
 go test ./internal/service/... -cover
 go vet ./...
 go build ./...
+```
+
+запуск интеграционных тестов на реальной бд в powershell:
+
+```powershell
+$env:TEST_DATABASE_URL="postgres://postgres:пароль@127.0.0.1:5432/orders_test?sslmode=disable"
+go test -v ./internal/repository/postgres/...
 ```
 
 на винде флаг `-race` без установленного `gcc` и включённого `cgo` не запустится, так что если его нет, спокойно работают обычные тесты `go test ./...`, а `-race` можно прогнать через wsl или на linux.

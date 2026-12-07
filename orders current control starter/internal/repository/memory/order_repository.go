@@ -7,7 +7,7 @@ import (
 	"example.com/order-service/internal/order"
 )
 
-// тут храним все заказы в памяти. мьютекс чтобы горутины не подрались за слайс и счётчик
+// мьютекс чтобы горутины не подрались за слайс и счётчик
 type OrderRepository struct {
 	mu     sync.RWMutex
 	items  []order.Order
@@ -22,7 +22,10 @@ func NewOrderRepository() *OrderRepository {
 }
 
 // новый id, сохраняем копию в память
-func (r *OrderRepository) Create(_ context.Context, value order.Order) (order.Order, error) {
+func (r *OrderRepository) Create(ctx context.Context, value order.Order) (order.Order, error) {
+	if err := ctx.Err(); err != nil {
+		return order.Order{}, err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	stored := cloneOrder(value)
@@ -33,7 +36,10 @@ func (r *OrderRepository) Create(_ context.Context, value order.Order) (order.Or
 }
 
 // серчим заказ по id
-func (r *OrderRepository) GetByID(_ context.Context, id int64) (order.Order, error) {
+func (r *OrderRepository) GetByID(ctx context.Context, id int64) (order.Order, error) {
+	if err := ctx.Err(); err != nil {
+		return order.Order{}, err
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
@@ -45,7 +51,10 @@ func (r *OrderRepository) GetByID(_ context.Context, id int64) (order.Order, err
 	return order.Order{}, order.ErrOrderNotFound
 }
 
-func (r *OrderRepository) List(_ context.Context) ([]order.Order, error) {
+func (r *OrderRepository) List(ctx context.Context) ([]order.Order, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	result := make([]order.Order, 0, len(r.items))
@@ -57,12 +66,21 @@ func (r *OrderRepository) List(_ context.Context) ([]order.Order, error) {
 }
 
 // серчим заказ по id и перезаписываем
-func (r *OrderRepository) Update(_ context.Context, value order.Order) (order.Order, error) {
+func (r *OrderRepository) Update(ctx context.Context, value order.Order) (order.Order, error) {
+	if err := ctx.Err(); err != nil {
+		return order.Order{}, err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	for i, item := range r.items {
 		if item.ID == value.ID {
+			if len(value.History) >= 2 {
+				expectedPrev := value.History[len(value.History)-2].Status
+				if item.Status != expectedPrev || len(item.History) != len(value.History)-1 {
+					return order.Order{}, order.ErrInvalidStatusTransition
+				}
+			}
 			stored := cloneOrder(value)
 			r.items[i] = stored
 			return cloneOrder(stored), nil
@@ -72,7 +90,7 @@ func (r *OrderRepository) Update(_ context.Context, value order.Order) (order.Or
 	return order.Order{}, order.ErrOrderNotFound
 }
 
-// копия заказа, отдельно пересоздаём слайсы
+// копия заказа, отдельно пересоздаем слайсы
 func cloneOrder(value order.Order) order.Order {
 	cloned := value
 

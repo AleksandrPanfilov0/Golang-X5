@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -42,11 +43,18 @@ func (s *OrderService) Create(ctx context.Context, input order.CreateOrderInput)
 		if item.Price <= 0 {
 			return order.Order{}, fmt.Errorf("цена должна быть больше нуля: %w", order.ErrInvalidOrder)
 		}
-		totalPrice += item.Price * int64(item.Quantity)
+		if item.Price > math.MaxInt64/int64(item.Quantity) {
+			return order.Order{}, fmt.Errorf("переполнение стоимости товара: %w", order.ErrInvalidOrder)
+		}
+		itemTotal := item.Price * int64(item.Quantity)
+		if totalPrice > math.MaxInt64-itemTotal {
+			return order.Order{}, fmt.Errorf("переполнение суммы заказа: %w", order.ErrInvalidOrder)
+		}
+		totalPrice += itemTotal
 		items[i] = item
 	}
 
-	createdAt := time.Now().UTC()
+	createdAt := time.Now()
 	value := order.Order{
 		Items:      items,
 		TotalPrice: totalPrice,
@@ -102,7 +110,7 @@ func (s *OrderService) UpdateStatus(ctx context.Context, id int64, status order.
 
 	history := make([]order.StatusChange, len(existing.History), len(existing.History)+1)
 	copy(history, existing.History)
-	history = append(history, order.StatusChange{Status: status, ChangedAt: time.Now().UTC()})
+	history = append(history, order.StatusChange{Status: status, ChangedAt: time.Now()})
 
 	existing.Status = status
 	existing.History = history
